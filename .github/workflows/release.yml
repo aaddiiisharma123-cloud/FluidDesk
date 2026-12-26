@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - FluidDesk.c
-      - WallpaperMask.h
+      - '*.h'
+      - FluidDesk.ico
+      - FluidDesk.rc
+      - UpdateAndRun.ps1
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -28,7 +31,13 @@ jobs:
           if (!$vs) { throw 'Missing MSVC x64 tools' }
           & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           New-Item -ItemType Directory -Path dist -Force
-          cl.exe /nologo /std:c11 /W4 /O2 /MT /utf-8 /Fe:dist\FluidDesk.exe FluidDesk.c user32.lib shell32.lib advapi32.lib dwmapi.lib gdi32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT
+          cl.exe /nologo /std:c11 /W4 /Fe:dist\AppearanceTest.exe tests\AppearanceTest.c
+          if ($LASTEXITCODE -ne 0) { throw "Test compile failed" }
+          .\dist\AppearanceTest.exe
+          if ($LASTEXITCODE -ne 0) { throw "Colour checks failed" }
+          rc.exe /nologo /fo dist\FluidDesk.res FluidDesk.rc
+          if ($LASTEXITCODE -ne 0) { throw 'Icon compilation failed' }
+          cl.exe /nologo /std:c11 /W4 /O2 /MT /utf-8 /Fe:dist\FluidDesk.exe FluidDesk.c dist\FluidDesk.res user32.lib shell32.lib advapi32.lib dwmapi.lib gdi32.lib /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT
           if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
           $hash = Get-FileHash dist\FluidDesk.exe -Algorithm SHA256
           "$($hash.Hash)  FluidDesk.exe" | Set-Content dist\SHA256SUMS.txt -Encoding ascii
@@ -38,10 +47,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v0.3.$env:GITHUB_RUN_NUMBER"
-          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/FluidDesk.exe dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --clobber
-          } else {
-            gh release create $tag dist/FluidDesk.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY --title "FluidDesk $tag for Windows x64" --notes "Download FluidDesk.exe. Double-click to start, then open the blue tray icon near the clock. Wallpaper mode is enabled for all supported apps by default."
-          }
+          $version = Select-String -Path FluidDesk.c -Pattern '#define FLUID_VERSION "([0-9]+[.][0-9]+[.][0-9]+)"'
+          if (!$version) { throw 'Missing release version' }
+          $tag = 'v' + $version.Matches[0].Groups[1].Value
+          gh release create $tag dist/FluidDesk.exe dist/SHA256SUMS.txt UpdateAndRun.ps1 --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY --title "FluidDesk $tag for Windows x64" --notes "Download FluidDesk.exe. Left-click the blue F tray icon for settings. Right-click for app rules, startup and exit. Optional updater instructions are in the README."
+          if ($LASTEXITCODE -ne 0) { throw 'Release failed. Use a new version for each release.' }

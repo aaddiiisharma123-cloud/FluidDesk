@@ -53,7 +53,14 @@ static BOOL cacheWallpaper(void) {
     HDC screen = GetDC(NULL);
     if (!screen) return FALSE;
     desktopDC = CreateCompatibleDC(screen);
-    wallpaperBitmap = CreateCompatibleBitmap(screen,w,h);
+    BITMAPINFO info = {0};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = w;
+    info.bmiHeader.biHeight = -h;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void *bits = NULL;
+    wallpaperBitmap = CreateDIBSection(screen,&info,DIB_RGB_COLORS,&bits,NULL,0);
     ReleaseDC(NULL,screen);
     if (desktopDC && wallpaperBitmap)
         originalBitmap = SelectObject(desktopDC,wallpaperBitmap);
@@ -65,6 +72,8 @@ static BOOL cacheWallpaper(void) {
         wallpaperFailed = TRUE;
         return FALSE;
     }
+    GdiFlush();
+    grade((DWORD*)bits,(ULONG_PTR)w*h);
     return TRUE;
 }
 

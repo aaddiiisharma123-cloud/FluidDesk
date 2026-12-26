@@ -5,3 +5,7 @@ obj/
 *.obj
 *.pdb
 dist/
+
+*.bak
+update-*.tmp
+installed-version.txt

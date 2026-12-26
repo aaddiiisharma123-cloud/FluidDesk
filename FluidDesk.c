@@ -19,12 +19,17 @@ static BOOL movePosted;
 #define MAX_WINDOWS 512
 #define MAX_APPS 96
 #define NAME_LEN 260
-enum { PAUSE = 1, PROTECT, STARTUP, QUIT, RESET_APPS, ISOLATE, ACTIVE_ONLY, OPACITY = 100, MENU_LEVEL = 200, APP = 1000 };
+#define FLUID_VERSION "1.0.0"
+#define WIDE2(x) L##x
+#define WIDE(x) WIDE2(x)
+#define PRODUCT_TITLE L"FluidDesk " WIDE(FLUID_VERSION)
+enum { PAUSE = 1, PROTECT, STARTUP, QUIT, RESET_APPS, ISOLATE, ACTIVE_ONLY, PANEL, OPACITY = 100, MENU_LEVEL = 200, APP = 1000 };
 static const int levels[] = {70, 80, 85, 90, 95};
 static const int menuLevels[] = {0, 80, 85, 90, 95};
 static int menuOpacity = 85;
 static LPCWSTR lastMenu = L"Waiting for a popup";
 static HWND controller;
+static HWND panel;
 static NOTIFYICONDATAW icon;
 static UINT trayCreated;
 static BOOL paused, dirty, menuOpen, protection = TRUE, quitting;
@@ -275,6 +280,7 @@ static BOOL overlapsBelow(int index) {
     return FALSE;
 }
 
+#include "Appearance.h"
 #include "WallpaperMask.h"
 
 static BOOL CALLBACK collect(HWND hwnd, LPARAM unused) {
@@ -409,9 +415,14 @@ static HICON makeIcon(void) {
     for (int y=0; y<32; y++) {
         for (int x=0; x<32; x++) {
             DWORD color = 0;
-            if (x>=2 && x<24 && y>=8 && y<30) color = 0xff43bff5;
-            if (x>=8 && x<30 && y>=2 && y<24) color = 0xff6865e8;
-            if (x>=9 && x<23 && y>=9 && y<23) color = 0xffc2ffff;
+            int dx=x<8?8-x:x>23?x-23:0;
+            int dy=y<8?8-y:y>23?y-23:0;
+            if(dx*dx+dy*dy<=49) {
+                color=0xff000000u | ((50+3*y)<<16) | ((215-4*y)<<8) | 242;
+                if((x>=8 && x<=11 && y>=7 && y<=24) ||
+                   (x>=11 && x<=24 && y>=7 && y<=10 && x+y<=31) ||
+                   (x>=11 && x<=21 && y>=14 && y<=17 && x+y<=35)) color=0xff101526u;
+            }
             int row = 31-y;
             pixels[32*row+x] = color;
             if (!color) mask[row*4+x/8] |= (BYTE)(128 >> (x%8));
@@ -423,6 +434,7 @@ static HICON makeIcon(void) {
 static BOOL showTray(void) {
     LPCWSTR tip = protection ? L"FluidDesk - Overlap protection on" : L"FluidDesk - Live transparency";
     if (isolate) tip = activeOnly ? L"FluidDesk - Active window only" : L"FluidDesk - Wallpaper on all apps";
+    if(panel) InvalidateRect(panel,NULL,FALSE);
     lstrcpyW(icon.szTip,paused ? L"FluidDesk - Paused" : tip);
     if (hasTray && Shell_NotifyIconW(NIM_MODIFY,&icon)) return TRUE;
     hasTray = Shell_NotifyIconW(NIM_ADD,&icon);
@@ -430,12 +442,12 @@ static BOOL showTray(void) {
 }
 
 static void firstRunTip(void) {
-    if (setting(SETTINGS,L"SeenTip34",0)) return;
+    if (setting(SETTINGS,L"SeenTip100",0)) return;
     MessageBoxW(NULL, menuKeyReady ?
         L"FluidDesk is running in the system tray. Press Ctrl+Alt+M for settings." :
-        L"FluidDesk is running. Open the blue squares icon near the clock for settings.",
-        L"FluidDesk M3.4", MB_OK);
-    save(SETTINGS,L"SeenTip34",1);
+        L"FluidDesk is running. Open the blue F icon near the clock for settings.",
+        PRODUCT_TITLE, MB_OK);
+    save(SETTINGS,L"SeenTip100",1);
 }
 
 static void togglePause(void) {
@@ -465,6 +477,8 @@ static HMENU appMenu(void) {
     return menu;
 }
 
+#include "Panel.h"
+
 static void popup(void) {
     if (menuOpen || quitting) return;
     menuOpen = TRUE;
@@ -483,7 +497,8 @@ static void popup(void) {
                     MENU_LEVEL+i,menuLabels[i]);
     AppendMenuW(menuStrength,MF_SEPARATOR,0,NULL);
     AppendMenuW(menuStrength,MF_GRAYED,0,lastMenu);
-    AppendMenuW(menu,MF_GRAYED,0,L"FluidDesk M3.4");
+    AppendMenuW(menu,MF_GRAYED,0,PRODUCT_TITLE);
+    AppendMenuW(menu,0,PANEL,L"Appearance settings");
     LPCWSTR action = paused ? L"Resume" : L"Pause and restore";
     if (hotkeyReady) action = paused ? L"Resume\tCtrl+Alt+F" : L"Pause and restore\tCtrl+Alt+F";
     AppendMenuW(menu,0,PAUSE,action);
@@ -506,6 +521,7 @@ static void popup(void) {
     menuOpen = FALSE;
     dirty = TRUE;
     if (quitting || !choice) return;
+    if (choice == PANEL) { openPanel(); return; }
     if (choice == QUIT) { PostMessageW(controller,WM_CLOSE,0,0); return; }
     if (choice == PAUSE) { togglePause(); return; }
     if (choice == STARTUP) { toggleStartup(); return; }
@@ -597,7 +613,8 @@ static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
         case TRAY_MSG:
-            if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP || lp == WM_CONTEXTMENU) popup();
+            if (lp == WM_LBUTTONUP) openPanel();
+            else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) popup();
             return 0;
         case MOVE_MSG:
             movePosted = FALSE;
@@ -682,6 +699,9 @@ static int run(void) {
     }
     for (int i=0; i<10 && !showTray(); i++) Sleep(500);
     if (!hasTray) { warn(L"Unable to add the tray icon. Try again after Explorer starts."); return 1; }
+    DWORD c = setting(SETTINGS,L"Contrast",110), sat = setting(SETTINGS,L"Saturation",115);
+    if(c>=50 && c<=150) contrast=(int)c;
+    if(sat>=50 && sat<=150) saturation=(int)sat;
     DWORD saved = setting(SETTINGS,L"Opacity34",85);
     for (int i=0; i<5; i++) if ((DWORD)levels[i] == saved) opacity = levels[i];
     DWORD savedMenu = setting(SETTINGS,L"MenuOpacity",90);
@@ -703,6 +723,7 @@ static int run(void) {
     scan();
     showTray();
     firstRunTip();
+    if (!setting(SETTINGS,L"Opened100",0)) {save(SETTINGS,L"Opened100",1);openPanel();}
     MSG msg;
     while (GetMessageW(&msg,NULL,0,0)>0) {
         TranslateMessage(&msg);
@@ -713,6 +734,7 @@ static int run(void) {
     if (visibility) UnhookWinEvent(visibility);
     if (movement) UnhookWinEvent(movement);
     restoreAll();
+    if(panel) DestroyWindow(panel);
     DestroyIcon(icon.hIcon);
     CloseHandle(instance);
     return 0;
